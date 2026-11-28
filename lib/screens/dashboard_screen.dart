@@ -98,20 +98,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _fetchCurrentDbName() async {
     try {
       final result = await DatabaseService().executeQuery('SELECT DATABASE()');
+      String? current;
       if (result.rows.isNotEmpty) {
-        final current = result.rows.first.colAt(0);
-        if (mounted && current != null) {
-          setState(() {
-            _currentDatabase = current;
-          });
+        current = result.rows.first.colAt(0);
+      }
+
+      // If no database is selected, pick the first non-system database as default
+      if (current == null || current.isEmpty) {
+        const systemDatabases = {
+          'information_schema',
+          'mysql',
+          'performance_schema',
+          'sys',
+        };
+
+        final userDbs = _databases
+            .where((db) => !systemDatabases.contains(db.toLowerCase().trim()))
+            .toList();
+
+        final targetDb = userDbs.isNotEmpty
+            ? userDbs.first
+            : (_databases.isNotEmpty ? _databases.first : null);
+
+        if (targetDb != null) {
+          Log.info('Auto-selecting default database in dashboard: $targetDb');
+          await _switchDatabase(targetDb, showSnackBar: false);
+          return;
         }
+      }
+
+      if (mounted && current != null) {
+        setState(() {
+          _currentDatabase = current;
+        });
       }
     } catch (e) {
       Log.error('Error fetching current db: $e');
     }
   }
 
-  Future<void> _switchDatabase(String? dbName) async {
+  Future<void> _switchDatabase(String? dbName, {bool showSnackBar = true}) async {
     if (dbName == null || dbName == _currentDatabase) return;
 
     try {
@@ -123,14 +149,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
       _refreshTables(); // Properly refresh tables using the new Future storage
 
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Switched to database: $dbName')));
+      if (showSnackBar) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Switched to database: $dbName')));
+      }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to switch database: $e')));
+      if (showSnackBar) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to switch database: $e')));
+      }
     }
   }
 

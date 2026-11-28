@@ -6,7 +6,7 @@ import 'package:mysql_client/mysql_client.dart';
 
 import '../models/ssh_config.dart';
 import '../models/db_config.dart';
-// import 'connection_manager.dart';
+import 'connection_manager.dart';
 import '../utils/logger.dart';
 
 class DatabaseService {
@@ -19,9 +19,24 @@ class DatabaseService {
 
   DatabaseService._internal();
 
+  // Short timeouts to prevent hanging ("바보됨")
+  static const Duration _sshConnectTimeout = Duration(seconds: 4);
+  static const Duration _sshAuthTimeout = Duration(seconds: 4);
+  static const Duration _sshForwardTimeout = Duration(seconds: 3);
+  static const int _dbConnectTimeoutMs = 3000;
+  static const Duration _queryTimeout = Duration(seconds: 5);
+
   SSHClient? _sshClient;
   MySQLConnection? _dbConnection;
   ServerSocket? _forwardingServer;
+
+  // Config storage for auto-reconnect
+  SSHConfig? _lastSshConfig;
+  DBConfig? _lastDbConfig;
+  int _lastLocalForwardPort = 3307;
+
+  // Reconnection lock to prevent concurrent attempts
+  Future<void>? _reconnectFuture;
 
   bool get isConnected => _dbConnection != null && _dbConnection!.connected;
 
@@ -30,6 +45,11 @@ class DatabaseService {
     DBConfig dbConfig, {
     int localForwardPort = 3307,
   }) async {
+    // Store configs for future reconnects
+    _lastSshConfig = sshConfig;
+    _lastDbConfig = dbConfig;
+    _lastLocalForwardPort = localForwardPort;
+
     // Determine connection candidates
     final candidates = <String>[dbConfig.host];
 
@@ -58,6 +78,29 @@ class DatabaseService {
 
         await _attemptConnection(sshConfig, configToUse, localForwardPort);
         Log.info('Connected successfully using host: $hostCandidate');
+
+        // If no database was specified, auto-select the first non-system database
+        if (configToUse.databaseName.trim().isEmpty) {
+          try {
+            final defaultDb = await _selectDefaultDatabase();
+            if (defaultDb != null) {
+              _lastDbConfig = DBConfig(
+                host: configToUse.host,
+                port: configToUse.port,
+                username: configToUse.username,
+                password: configToUse.password,
+                databaseName: defaultDb,
+              );
+            } else {
+              _lastDbConfig = configToUse;
+            }
+          } catch (e) {
+            Log.error('Failed to auto-select default database: $e');
+            _lastDbConfig = configToUse;
+          }
+        } else {
+          _lastDbConfig = configToUse; // Save successful host configuration
+        }
         return; // Success!
       } catch (e) {
         Log.error('Failed to connect to $hostCandidate: $e');
@@ -72,9 +115,14 @@ class DatabaseService {
         } catch (_) {}
         try {
           _sshClient?.close();
-        } catch (_) {} // Also reset SSH between attempts to be safe?
-        // Actually _attemptConnection re-creates SSH Client so we should close it.
+        } catch (_) {}
         _sshClient = null;
+
+        // If SSH connection/auth itself failed, trying other DB hosts is pointless; fail fast!
+        if (sshConfig != null && _isSshFailure(e)) {
+          Log.error('SSH connection failed. Skipping remaining DB host candidates.');
+          break;
+        }
       }
     }
 
@@ -83,15 +131,54 @@ class DatabaseService {
     if (lastError != null) throw lastError;
   }
 
+  bool _isSshFailure(Object error) {
+    final str = error.toString().toLowerCase();
+    return str.contains('ssh') ||
+        str.contains('connection refused') ||
+        str.contains('timed out') ||
+        str.contains('timeout') ||
+        str.contains('host unreachable') ||
+        str.contains('network unreachable');
+  }
+
+  static const Set<String> systemDatabases = {
+    'information_schema',
+    'mysql',
+    'performance_schema',
+    'sys',
+  };
+
+  Future<String?> _selectDefaultDatabase() async {
+    final dbs = await getDatabases();
+    final userDbs = dbs
+        .where((db) => !systemDatabases.contains(db.toLowerCase().trim()))
+        .toList();
+
+    final targetDb = userDbs.isNotEmpty
+        ? userDbs.first
+        : (dbs.isNotEmpty ? dbs.first : null);
+
+    if (targetDb != null && targetDb.isNotEmpty) {
+      Log.info('Auto-selecting default database: $targetDb');
+      await changeDatabase(targetDb);
+      return targetDb;
+    }
+    return null;
+  }
+
   Future<void> _attemptConnection(
     SSHConfig? sshConfig,
     DBConfig dbConfig,
     int localForwardPort,
   ) async {
     if (sshConfig != null) {
-      Log.info('Connecting to SSH Jump Host: ${sshConfig.host}...');
+      Log.info('Connecting to SSH Jump Host: ${sshConfig.host}:${sshConfig.port}...');
 
-      final socket = await SSHSocket.connect(sshConfig.host, sshConfig.port);
+      final socket = await SSHSocket.connect(
+        sshConfig.host,
+        sshConfig.port,
+        timeout: _sshConnectTimeout,
+      );
 
       _sshClient = SSHClient(
         socket,
@@ -104,7 +191,10 @@ class DatabaseService {
             : [],
       );
 
-      Log.info('SSH Connected. Setting up tunnel...');
+      Log.info('SSH Client created. Authenticating...');
+      await _sshClient!.authenticated.timeout(_sshAuthTimeout);
+
+      Log.info('SSH Connected & Authenticated. Setting up tunnel...');
 
       if (_forwardingServer != null) {
         try {
@@ -131,10 +221,12 @@ class DatabaseService {
           Log.debug(
             'Tunnel: Requesting forwarding to ${dbConfig.host}:${dbConfig.port}...',
           );
-          final channel = await _sshClient!.forwardLocal(
-            dbConfig.host,
-            dbConfig.port,
-          );
+          if (_sshClient == null || _sshClient!.isClosed) {
+            throw Exception('SSH client is closed or not available');
+          }
+          final channel = await _sshClient!
+              .forwardLocal(dbConfig.host, dbConfig.port)
+              .timeout(_sshForwardTimeout);
           Log.debug('Tunnel: Forwarding channel accepted by remote SSH server.');
 
           clientSocket.listen(
@@ -185,7 +277,7 @@ class DatabaseService {
     final targetPort = sshConfig != null ? localForwardPort : dbConfig.port;
 
     // Delay to ensure tunnel is ready
-    await Future.delayed(const Duration(milliseconds: 500));
+    await Future.delayed(const Duration(milliseconds: 300));
 
     Log.info('Connecting to DatabaseClient...');
     _dbConnection = await MySQLConnection.createConnection(
@@ -197,13 +289,18 @@ class DatabaseService {
       secure: false,
     );
 
-    await _dbConnection!.connect(timeoutMs: 10000);
+    await _dbConnection!.connect(timeoutMs: _dbConnectTimeoutMs);
 
     Log.info('Database Connected successfully!');
   }
 
   Future<void> disconnect({bool clearCredentials = true}) async {
-    Log.info('Disconnecting...');
+    Log.info('Disconnecting (clearCredentials: $clearCredentials)...');
+    if (clearCredentials) {
+      _lastSshConfig = null;
+      _lastDbConfig = null;
+    }
+
     try {
       await _dbConnection?.close();
     } catch (e) {
@@ -228,12 +325,89 @@ class DatabaseService {
     Log.info('Disconnected.');
   }
 
-  // Wrapper for database operations
+  // Helper method to reconnect using stored credentials
+  Future<void> reconnect() async {
+    if (_reconnectFuture != null) {
+      Log.info('Reconnection already in progress, waiting...');
+      return _reconnectFuture;
+    }
+
+    _reconnectFuture = _doReconnect();
+    try {
+      await _reconnectFuture;
+    } finally {
+      _reconnectFuture = null;
+    }
+  }
+
+  Future<void> _doReconnect() async {
+    if (_lastDbConfig == null) {
+      throw Exception('No connection configuration stored to reconnect.');
+    }
+    Log.info('Auto-reconnecting with short timeout...');
+
+    final manager = ConnectionManager();
+    manager.statusNotifier.value = ConnectionStatus.connecting;
+
+    try {
+      await connect(
+        _lastSshConfig,
+        _lastDbConfig!,
+        localForwardPort: _lastLocalForwardPort,
+      ).timeout(const Duration(seconds: 7));
+
+      manager.statusNotifier.value = ConnectionStatus.connected;
+      Log.info('Auto-reconnect successful.');
+    } catch (e) {
+      Log.error('Auto-reconnect failed: $e');
+      manager.statusNotifier.value = ConnectionStatus.error;
+      manager.errorNotifier.value = e.toString();
+      rethrow;
+    }
+  }
+
+  // Wrapper for database operations with short timeouts and single auto-reconnect
   Future<T> _executeWithRetry<T>(Future<T> Function() operation) async {
     if (_dbConnection == null || !_dbConnection!.connected) {
-      throw Exception('Database is not connected. Please connect first.');
+      if (_lastDbConfig != null) {
+        Log.info('Database connection lost. Attempting auto-reconnect...');
+        await reconnect();
+      } else {
+        throw Exception('Database is not connected. Please connect first.');
+      }
     }
-    return await operation();
+
+    try {
+      return await operation().timeout(_queryTimeout);
+    } catch (e) {
+      if (_isConnectionError(e) && _lastDbConfig != null) {
+        Log.warning('Connection error or timeout detected ($e). Attempting auto-reconnect...');
+        try {
+          await disconnect(clearCredentials: false);
+          await reconnect();
+          Log.info('Auto-reconnect successful. Retrying operation...');
+          return await operation().timeout(_queryTimeout);
+        } catch (retryError) {
+          Log.error('Auto-reconnect failed: $retryError');
+          _dbConnection = null;
+          throw Exception('Connection lost. Reconnect failed: $retryError');
+        }
+      }
+      rethrow;
+    }
+  }
+
+  bool _isConnectionError(dynamic e) {
+    if (e is TimeoutException) return true;
+    final errorStr = e.toString().toLowerCase();
+    return errorStr.contains('socketexception') ||
+        errorStr.contains('broken pipe') ||
+        errorStr.contains('connection closed') ||
+        errorStr.contains('connection reset') ||
+        errorStr.contains('handshake failed') ||
+        errorStr.contains('is not connected') ||
+        errorStr.contains('timed out') ||
+        errorStr.contains('timeout');
   }
 
   Future<IResultSet> executeQuery(

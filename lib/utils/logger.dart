@@ -11,6 +11,10 @@ class Log {
     _log(message, name: tag ?? 'DEBUG');
   }
 
+  static void warning(String message, {String? tag}) {
+    _log(message, name: tag ?? 'WARN');
+  }
+
   static void error(String message, {String? tag, Object? error, StackTrace? stackTrace}) {
     _log(
       message,

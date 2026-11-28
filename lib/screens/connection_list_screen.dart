@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'dart:io';
@@ -371,10 +372,12 @@ class _ExitDialogState extends State<_ExitDialog> {
   }
 
   void _loadAd() {
-    // Test Ad Unit ID: ca-app-pub-3940256099942544/6300978111
-    final adUnitId = Platform.isAndroid
-        ? 'ca-app-pub-3940256099942544/6300978111'
-        : 'ca-app-pub-3940256099942544/2934735716';
+    // Release: Real Ad Unit ID, Debug: Official Google Test Ad Unit ID (prevents account ban)
+    final adUnitId = kReleaseMode
+        ? 'ca-app-pub-1022634240413589/9086355706'
+        : (Platform.isAndroid
+            ? 'ca-app-pub-3940256099942544/6300978111'
+            : 'ca-app-pub-3940256099942544/2934735716');
 
     _bannerAd = BannerAd(
       adUnitId: adUnitId,

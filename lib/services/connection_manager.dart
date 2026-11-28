@@ -33,7 +33,7 @@ class ConnectionManager {
         } catch (e) {
             statusNotifier.value = ConnectionStatus.error;
             errorNotifier.value = e.toString();
-            // Optional: Auto-retry on initial failure? Usually better to let user retry.
+            rethrow;
         }
     }
 

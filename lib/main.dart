@@ -11,15 +11,21 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows || Platform.isLinux) {
     // Initialize FFI
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    try {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    } catch (_) {}
   }
   
   if (Platform.isAndroid || Platform.isIOS) {
+    try {
       MobileAds.instance.initialize();
+    } catch (_) {}
   }
 
-  await EncryptionService.init(); // Initialize the encryption service
+  try {
+    await EncryptionService.init(); // Initialize the encryption service
+  } catch (_) {}
 
   runApp(
     MultiProvider(
