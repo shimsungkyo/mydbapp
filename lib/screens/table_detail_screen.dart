@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../providers/connection_provider.dart';
 import '../services/connection_manager.dart';
 import '../services/database_service.dart';
+import '../widgets/app_bottom_bar.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart'; // <--- ADD THIS
 
@@ -629,122 +630,6 @@ class _TableDetailScreenState extends State<TableDetailScreen>
     }
   }
 
-  Future<void> _handleTruncateTable() async {
-    if (!Provider.of<ConnectionProvider>(context, listen: false).isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error: Database connection is lost.')),
-      );
-      return;
-    }
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Truncate Table'),
-        content: Text(
-          'Are you sure you want to TRUNCate ${widget.tableName}?\nThis will delete ALL data in this table and cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Truncate'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      try {
-        await DatabaseService().truncateTable(widget.tableName);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Table Truncated successfully')),
-          );
-          _loadData();
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Truncate failed: $e')));
-        }
-      }
-    }
-  }
-
-  Future<void> _handleDropTable() async {
-    if (!Provider.of<ConnectionProvider>(context, listen: false).isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error: Database connection is lost.')),
-      );
-      return;
-    }
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Drop Table'),
-        content: Text(
-          'Are you sure you want to DROP ${widget.tableName}?\nThis will PERMANENTLY DELETE the table and all its data.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('DROP'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      if (!mounted) return;
-      final confirm2 = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Final Confirmation'),
-          content: Text('Please confirm again. DROP ${widget.tableName}?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: TextButton.styleFrom(foregroundColor: Colors.red),
-              child: const Text('YES, DROP IT'),
-            ),
-          ],
-        ),
-      );
-
-      if (confirm2 == true) {
-        try {
-          await DatabaseService().dropTable(widget.tableName);
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('Table Dropped')));
-            Navigator.of(context).pop();
-          }
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text('Drop failed: $e')));
-          }
-        }
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final connectionProvider = Provider.of<ConnectionProvider>(context);
@@ -855,24 +740,6 @@ class _TableDetailScreenState extends State<TableDetailScreen>
                                   onPressed: _handleShowDDL,
                                   icon: const Icon(Icons.description, size: 16),
                                   label: const Text('DDL'),
-                                ),
-                                const SizedBox(width: 8),
-                                ElevatedButton.icon(
-                                  onPressed: _handleTruncateTable,
-                                  icon: const Icon(
-                                    Icons.delete_sweep,
-                                    size: 16,
-                                  ),
-                                  label: const Text('Truncate'),
-                                ),
-                                const SizedBox(width: 8),
-                                ElevatedButton.icon(
-                                  onPressed: _handleDropTable,
-                                  icon: const Icon(
-                                    Icons.delete_forever,
-                                    size: 16,
-                                  ),
-                                  label: const Text('Drop'),
                                 ),
                               ],
                             ),
@@ -999,6 +866,7 @@ class _TableDetailScreenState extends State<TableDetailScreen>
             ),
         ],
       ),
+      bottomNavigationBar: const AppBottomBar(current: AppNavItem.tables),
     );
   }
 }

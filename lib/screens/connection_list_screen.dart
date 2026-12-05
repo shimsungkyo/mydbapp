@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
-import 'dart:io';
 import 'package:provider/provider.dart';
 import '../models/saved_connection.dart';
 import '../providers/connection_provider.dart';
+import '../services/ad_service.dart';
 import '../services/database_helper.dart';
+import '../widgets/app_bottom_bar.dart';
+import '../widgets/exit_dialog.dart';
 import 'connection_edit_screen.dart';
 import 'dashboard_screen.dart';
-import '../utils/logger.dart';
 
 class ConnectionListScreen extends StatefulWidget {
   const ConnectionListScreen({super.key});
@@ -76,6 +75,49 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
   void initState() {
     super.initState();
     _refreshList();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndShowNotice();
+    });
+  }
+
+  Future<void> _checkAndShowNotice() async {
+    if (AdService.noticeShownThisSession) return;
+    final policy = await AdService.ensurePolicyLoaded();
+    if (!mounted || AdService.noticeShownThisSession) return;
+
+    final notice = policy.notice;
+    if (!notice.isPopup) return;
+    if (notice.title.trim().isEmpty && notice.message.trim().isEmpty) return;
+
+    AdService.markNoticeShown();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !notice.isBlocking,
+      builder: (ctx) => PopScope(
+        canPop: !notice.isBlocking,
+        child: AlertDialog(
+          title: Text(
+            notice.title.trim().isNotEmpty ? notice.title : 'Notice',
+          ),
+          content: SingleChildScrollView(
+            child: Text(notice.message),
+          ),
+          actions: [
+            if (notice.isBlocking)
+              TextButton(
+                onPressed: () => SystemNavigator.pop(),
+                child: const Text('Exit App'),
+              )
+            else
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('OK'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _refreshList() {
@@ -115,7 +157,10 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
         Navigator.pop(context); // Close loading
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => DashboardScreen()),
+          MaterialPageRoute(
+          settings: const RouteSettings(name: DashboardScreen.routeName),
+          builder: (_) => DashboardScreen(),
+        ),
         );
       }
     } catch (e) {
@@ -150,12 +195,9 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
           return;
         }
 
-        final shouldExit = await showDialog<bool>(
-          context: context,
-          builder: (context) => const _ExitDialog(),
-        );
+        final shouldExit = await ExitDialog.show(context);
 
-        if (shouldExit == true) {
+        if (shouldExit) {
           SystemNavigator.pop();
         }
       },
@@ -349,93 +391,10 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-class _ExitDialog extends StatefulWidget {
-  const _ExitDialog();
-
-  @override
-  State<_ExitDialog> createState() => _ExitDialogState();
-}
-
-class _ExitDialogState extends State<_ExitDialog> {
-  BannerAd? _bannerAd;
-  bool _isAdLoaded = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadAd();
-  }
-
-  void _loadAd() {
-    // Release: Real Ad Unit ID, Debug: Official Google Test Ad Unit ID (prevents account ban)
-    final adUnitId = kReleaseMode
-        ? 'ca-app-pub-1022634240413589/9086355706'
-        : (Platform.isAndroid
-            ? 'ca-app-pub-3940256099942544/6300978111'
-            : 'ca-app-pub-3940256099942544/2934735716');
-
-    _bannerAd = BannerAd(
-      adUnitId: adUnitId,
-      request: const AdRequest(),
-      size: AdSize.mediumRectangle, // Larger ad for visibility in dialog
-      listener: BannerAdListener(
-        onAdLoaded: (ad) {
-          setState(() {
-            _isAdLoaded = true;
-          });
-        },
-        onAdFailedToLoad: (ad, err) {
-          ad.dispose();
-          Log.error('Failed to load a banner ad: ${err.message}');
-        },
-      ),
-    )..load();
-  }
-
-  @override
-  void dispose() {
-    _bannerAd?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Exit App'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('Do you want to exit?'),
-          const SizedBox(height: 16),
-          if (_isAdLoaded && _bannerAd != null)
-            SizedBox(
-              width: _bannerAd!.size.width.toDouble(),
-              height: _bannerAd!.size.height.toDouble(),
-              child: AdWidget(ad: _bannerAd!),
-            )
-          else
-            const SizedBox(
-              height: 250,
-              width: 300,
-              child: Center(child: CircularProgressIndicator()),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+        bottomNavigationBar: const AppBottomBar(
+          current: AppNavItem.connections,
         ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Exit'),
-        ),
-      ],
+      ),
     );
   }
 }

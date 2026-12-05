@@ -25,6 +25,8 @@ class DatabaseService {
   static const Duration _sshForwardTimeout = Duration(seconds: 3);
   static const int _dbConnectTimeoutMs = 3000;
   static const Duration _queryTimeout = Duration(seconds: 5);
+  static const Duration _bulkTimeout = Duration(minutes: 5);
+  static const Duration _statementTimeout = Duration(seconds: 60);
 
   SSHClient? _sshClient;
   MySQLConnection? _dbConnection;
@@ -67,7 +69,7 @@ class DatabaseService {
 
     for (final hostCandidate in candidates) {
       try {
-        Log.info('Attempting connection to DB host: $hostCandidate ...');
+        print('simlog Attempting connection to DB host: $hostCandidate ...');
         final configToUse = DBConfig(
           host: hostCandidate,
           port: dbConfig.port,
@@ -77,7 +79,7 @@ class DatabaseService {
         );
 
         await _attemptConnection(sshConfig, configToUse, localForwardPort);
-        Log.info('Connected successfully using host: $hostCandidate');
+        print('simlog Connected successfully using host: $hostCandidate');
 
         // If no database was specified, auto-select the first non-system database
         if (configToUse.databaseName.trim().isEmpty) {
@@ -95,7 +97,7 @@ class DatabaseService {
               _lastDbConfig = configToUse;
             }
           } catch (e) {
-            Log.error('Failed to auto-select default database: $e');
+            print('simlog Failed to auto-select default database: $e');
             _lastDbConfig = configToUse;
           }
         } else {
@@ -103,7 +105,7 @@ class DatabaseService {
         }
         return; // Success!
       } catch (e) {
-        Log.error('Failed to connect to $hostCandidate: $e');
+        print('simlog Failed to connect to $hostCandidate: $e');
         lastError = e;
 
         // Cleanup before next attempt
@@ -120,14 +122,14 @@ class DatabaseService {
 
         // If SSH connection/auth itself failed, trying other DB hosts is pointless; fail fast!
         if (sshConfig != null && _isSshFailure(e)) {
-          Log.error('SSH connection failed. Skipping remaining DB host candidates.');
+          print('simlog SSH connection failed. Skipping remaining DB host candidates.');
           break;
         }
       }
     }
 
     // If we get here, all attempts failed
-    Log.error('All connection attempts failed. Last error: $lastError');
+    print('simlog All connection attempts failed. Last error: $lastError');
     if (lastError != null) throw lastError;
   }
 
@@ -159,7 +161,7 @@ class DatabaseService {
         : (dbs.isNotEmpty ? dbs.first : null);
 
     if (targetDb != null && targetDb.isNotEmpty) {
-      Log.info('Auto-selecting default database: $targetDb');
+      print('Auto-selecting default database: $targetDb');
       await changeDatabase(targetDb);
       return targetDb;
     }
@@ -172,7 +174,7 @@ class DatabaseService {
     int localForwardPort,
   ) async {
     if (sshConfig != null) {
-      Log.info('Connecting to SSH Jump Host: ${sshConfig.host}:${sshConfig.port}...');
+      print('Connecting to SSH Jump Host: ${sshConfig.host}:${sshConfig.port}...');
 
       final socket = await SSHSocket.connect(
         sshConfig.host,
@@ -187,14 +189,14 @@ class DatabaseService {
           return sshConfig.password;
         },
         identities: sshConfig.privateKey != null
-            ? [...SSHKeyPair.fromPem(sshConfig.privateKey!)]
+            ? _parseSshKeys(sshConfig.privateKey!, sshConfig.password)
             : [],
       );
 
-      Log.info('SSH Client created. Authenticating...');
+      print('SSH Client created. Authenticating...');
       await _sshClient!.authenticated.timeout(_sshAuthTimeout);
 
-      Log.info('SSH Connected & Authenticated. Setting up tunnel...');
+      print('SSH Connected & Authenticated. Setting up tunnel...');
 
       if (_forwardingServer != null) {
         try {
@@ -208,18 +210,18 @@ class DatabaseService {
           localForwardPort,
         );
       } catch (e) {
-        Log.error(
-          'Failed to bind local port $localForwardPort, trying random port...',
+        print(
+          'simlog Failed to bind local port $localForwardPort, trying random port...',
         );
         _forwardingServer = await ServerSocket.bind('127.0.0.1', 0);
         localForwardPort = _forwardingServer!.port;
       }
 
       _forwardingServer!.listen((clientSocket) async {
-        Log.debug('Tunnel: Client connected to local port $localForwardPort');
+        print('simlog Tunnel: Client connected to local port $localForwardPort');
         try {
-          Log.debug(
-            'Tunnel: Requesting forwarding to ${dbConfig.host}:${dbConfig.port}...',
+          print(
+            'simlog Tunnel: Requesting forwarding to ${dbConfig.host}:${dbConfig.port}...',
           );
           if (_sshClient == null || _sshClient!.isClosed) {
             throw Exception('SSH client is closed or not available');
@@ -227,59 +229,62 @@ class DatabaseService {
           final channel = await _sshClient!
               .forwardLocal(dbConfig.host, dbConfig.port)
               .timeout(_sshForwardTimeout);
-          Log.debug('Tunnel: Forwarding channel accepted by remote SSH server.');
+          print('simlog Tunnel: Forwarding channel accepted by remote SSH server.');
 
           clientSocket.listen(
             (data) {
-              Log.debug('Tunnel: Client -> Remote (${data.length} bytes)');
+              print('simlog Tunnel: Client -> Remote (${data.length} bytes)');
               channel.sink.add(data);
             },
             onDone: () {
-              Log.debug('Tunnel: Client connection closed');
+              print('simlog Tunnel: Client connection closed');
               channel.close();
             },
             onError: (e) {
-              Log.error('Tunnel: Client socket error: $e');
+              print('simlog Tunnel: Client socket error: $e');
               channel.close();
             },
           );
 
           channel.stream.listen(
             (data) {
-              Log.debug('Tunnel: Remote -> Client (${data.length} bytes)');
+              print('simlog Tunnel: Remote -> Client (${data.length} bytes)');
               clientSocket.add(data);
             },
             onDone: () {
-              Log.debug('Tunnel: Remote channel closed');
+              print('simlog Tunnel: Remote channel closed');
               clientSocket.destroy(); // Force release
             },
             onError: (e) {
-              Log.error('Tunnel: Remote channel error: $e');
+              print('simlog Tunnel: Remote channel error: $e');
               clientSocket.destroy(); // Force release
             },
           );
         } catch (e) {
-          Log.error('Tunnel forwarding error: $e');
+          print('simlog Tunnel forwarding error: $e');
           clientSocket.destroy();
         }
       });
 
-      Log.info(
-        'Tunnel established on 127.0.0.1:$localForwardPort -> ${dbConfig.host}:${dbConfig.port}',
+      print(
+        'simlog Tunnel established on 127.0.0.1:$localForwardPort -> ${dbConfig.host}:${dbConfig.port}',
       );
     } else {
-      Log.info('SSH Config not provided. Connecting directly to database...');
+      print('simlog SSH Config not provided. Connecting directly to database...');
     }
 
-    Log.info('Connecting to Database${sshConfig != null ? ' via Tunnel' : ''}...');
+    print('simlog Connecting to Database${sshConfig != null ? ' via Tunnel' : ''}...');
 
-    final targetHost = sshConfig != null ? '127.0.0.1' : dbConfig.host;
-    final targetPort = sshConfig != null ? localForwardPort : dbConfig.port;
+    final targetHost = sshConfig != null ? '127.0.0.1' : dbConfig.host ;
+    final targetPort = sshConfig != null ? localForwardPort : dbConfig.port ;
+
+    print('simlog targetHost/targetPort:${localForwardPort} targetHost:${targetHost} targetPort:${targetPort}');
+    print('simlog dbConfig.host:${dbConfig.host} dbConfig.port:${dbConfig.port} ');
 
     // Delay to ensure tunnel is ready
-    await Future.delayed(const Duration(milliseconds: 300));
+    await Future.delayed(const Duration(milliseconds: 300)); 
 
-    Log.info('Connecting to DatabaseClient...');
+    print('simlog Connecting to DatabaseClient...');
     _dbConnection = await MySQLConnection.createConnection(
       host: targetHost,
       port: targetPort,
@@ -291,11 +296,22 @@ class DatabaseService {
 
     await _dbConnection!.connect(timeoutMs: _dbConnectTimeoutMs);
 
-    Log.info('Database Connected successfully!');
+    print('Database Connected successfully!');
+  }
+
+  List<SSHKeyPair> _parseSshKeys(String pem, String? passphrase) {
+    try {
+      return SSHKeyPair.fromPem(pem);
+    } catch (_) {
+      if (passphrase != null && passphrase.isNotEmpty) {
+        return SSHKeyPair.fromPem(pem, passphrase);
+      }
+      rethrow;
+    }
   }
 
   Future<void> disconnect({bool clearCredentials = true}) async {
-    Log.info('Disconnecting (clearCredentials: $clearCredentials)...');
+    print('Disconnecting (clearCredentials: $clearCredentials)...');
     if (clearCredentials) {
       _lastSshConfig = null;
       _lastDbConfig = null;
@@ -304,31 +320,31 @@ class DatabaseService {
     try {
       await _dbConnection?.close();
     } catch (e) {
-      Log.error('Error closing DB: $e');
+      print('Error closing DB: $e');
     }
     _dbConnection = null;
 
     try {
       await _forwardingServer?.close();
     } catch (e) {
-      Log.error('Error closing Server: $e');
+      print('Error closing Server: $e');
     }
     _forwardingServer = null;
 
     try {
       _sshClient?.close();
     } catch (e) {
-      Log.error('Error closing SSH: $e');
+      print('Error closing SSH: $e');
     }
     _sshClient = null;
 
-    Log.info('Disconnected.');
+    print('Disconnected.');
   }
 
   // Helper method to reconnect using stored credentials
   Future<void> reconnect() async {
     if (_reconnectFuture != null) {
-      Log.info('Reconnection already in progress, waiting...');
+      print('Reconnection already in progress, waiting...');
       return _reconnectFuture;
     }
 
@@ -344,7 +360,7 @@ class DatabaseService {
     if (_lastDbConfig == null) {
       throw Exception('No connection configuration stored to reconnect.');
     }
-    Log.info('Auto-reconnecting with short timeout...');
+    print('Auto-reconnecting with short timeout...');
 
     final manager = ConnectionManager();
     manager.statusNotifier.value = ConnectionStatus.connecting;
@@ -354,12 +370,12 @@ class DatabaseService {
         _lastSshConfig,
         _lastDbConfig!,
         localForwardPort: _lastLocalForwardPort,
-      ).timeout(const Duration(seconds: 7));
+      ).timeout(const Duration(seconds: 5));
 
       manager.statusNotifier.value = ConnectionStatus.connected;
-      Log.info('Auto-reconnect successful.');
+      print('Auto-reconnect successful.');
     } catch (e) {
-      Log.error('Auto-reconnect failed: $e');
+      print('Auto-reconnect failed: $e');
       manager.statusNotifier.value = ConnectionStatus.error;
       manager.errorNotifier.value = e.toString();
       rethrow;
@@ -367,10 +383,13 @@ class DatabaseService {
   }
 
   // Wrapper for database operations with short timeouts and single auto-reconnect
-  Future<T> _executeWithRetry<T>(Future<T> Function() operation) async {
+  Future<T> _executeWithRetry<T>(
+    Future<T> Function() operation, {
+    Duration timeout = _queryTimeout,
+  }) async {
     if (_dbConnection == null || !_dbConnection!.connected) {
       if (_lastDbConfig != null) {
-        Log.info('Database connection lost. Attempting auto-reconnect...');
+        print('Database connection lost. Attempting auto-reconnect...');
         await reconnect();
       } else {
         throw Exception('Database is not connected. Please connect first.');
@@ -378,17 +397,17 @@ class DatabaseService {
     }
 
     try {
-      return await operation().timeout(_queryTimeout);
+      return await operation().timeout(timeout);
     } catch (e) {
       if (_isConnectionError(e) && _lastDbConfig != null) {
         Log.warning('Connection error or timeout detected ($e). Attempting auto-reconnect...');
         try {
           await disconnect(clearCredentials: false);
           await reconnect();
-          Log.info('Auto-reconnect successful. Retrying operation...');
-          return await operation().timeout(_queryTimeout);
+          print('Auto-reconnect successful. Retrying operation...');
+          return await operation().timeout(timeout);
         } catch (retryError) {
-          Log.error('Auto-reconnect failed: $retryError');
+          print('Auto-reconnect failed: $retryError');
           _dbConnection = null;
           throw Exception('Connection lost. Reconnect failed: $retryError');
         }
@@ -506,7 +525,7 @@ class DatabaseService {
       // 1. Get Create Table
       try {
         final createResult = await _dbConnection!.execute(
-          "SHOW CREATE TABLE $tableName",
+          "SHOW CREATE TABLE `$tableName`",
         );
         if (createResult.rows.isNotEmpty) {
           sb.writeln('DROP TABLE IF EXISTS `$tableName`;');
@@ -521,26 +540,38 @@ class DatabaseService {
       // 2. Get Data
       try {
         final dataResult = await _dbConnection!.execute(
-          "SELECT * FROM $tableName",
+          "SELECT * FROM `$tableName`",
         );
         if (dataResult.rows.isNotEmpty) {
           sb.writeln('LOCK TABLES `$tableName` WRITE;');
           sb.writeln('/*!40000 ALTER TABLE `$tableName` DISABLE KEYS */;');
 
-          for (var row in dataResult.rows) {
-            final values = <String>[];
-            for (var val in row.assoc().values) {
-              if (val == null) {
-                values.add('NULL');
-              } else {
-                final escaped = val
-                    .replaceAll("'", "''")
-                    .replaceAll(r'\', r'\\');
-                values.add("'$escaped'");
+          const int batchSize = 100;
+          final rowsList = dataResult.rows.toList();
+          for (var start = 0; start < rowsList.length; start += batchSize) {
+            final end = (start + batchSize) > rowsList.length
+                ? rowsList.length
+                : start + batchSize;
+            final batchTuples = <String>[];
+
+            for (var r = start; r < end; r++) {
+              final row = rowsList[r];
+              final values = <String>[];
+              for (var val in row.assoc().values) {
+                if (val == null) {
+                  values.add('NULL');
+                } else {
+                  final escaped = val
+                      .replaceAll(r'\', r'\\')
+                      .replaceAll("'", "''");
+                  values.add("'$escaped'");
+                }
               }
+              batchTuples.add('(${values.join(', ')})');
             }
+
             sb.writeln(
-              "INSERT INTO `$tableName` VALUES (${values.join(', ')});",
+              "INSERT INTO `$tableName` VALUES\n${batchTuples.join(',\n')};",
             );
           }
 
@@ -553,14 +584,14 @@ class DatabaseService {
 
       sb.writeln('SET FOREIGN_KEY_CHECKS=1;');
       return sb.toString();
-    });
+    }, timeout: _bulkTimeout);
   }
 
   Future<String> exportTableToCsv(String tableName) async {
     return await _executeWithRetry(() async {
       final sb = StringBuffer();
       final dataResult = await _dbConnection!.execute(
-        "SELECT * FROM $tableName",
+        "SELECT * FROM `$tableName`",
       );
 
       if (dataResult.cols.isNotEmpty) {
@@ -579,7 +610,7 @@ class DatabaseService {
         }
       }
       return sb.toString();
-    });
+    }, timeout: _bulkTimeout);
   }
 
   Future<void> deleteRow(
@@ -629,6 +660,98 @@ class DatabaseService {
       }
       return '-- DDL not found';
     });
+  }
+
+  /// Dumps the given tables (structure + data) into a single SQL script.
+  Future<String> dumpTables(
+    List<String> tableNames, {
+    void Function(int done, int total, String table)? onProgress,
+  }) async {
+    final dbName = await getCurrentDatabase();
+    final sb = StringBuffer();
+    sb.writeln('-- MyDB SQL Dump');
+    sb.writeln('-- Database: $dbName');
+    sb.writeln('-- Generated: ${DateTime.now().toIso8601String()}');
+    sb.writeln('-- Tables: ${tableNames.length}');
+    sb.writeln();
+    sb.writeln('SET NAMES utf8mb4;');
+    sb.writeln();
+
+    for (var i = 0; i < tableNames.length; i++) {
+      final table = tableNames[i];
+      onProgress?.call(i, tableNames.length, table);
+      sb.writeln(await exportTableToSql(table));
+      sb.writeln();
+    }
+    onProgress?.call(tableNames.length, tableNames.length, '');
+    return sb.toString();
+  }
+
+  /// Executes SQL statements one by one. Returns the number of executed
+  /// statements. When [stopOnError] is false, failing statements are collected
+  /// in [errors] and execution continues.
+  Future<int> executeStatements(
+    List<String> statements, {
+    bool stopOnError = true,
+    List<String>? errors,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    var executed = 0;
+    for (var i = 0; i < statements.length; i++) {
+      onProgress?.call(i, statements.length);
+      try {
+        await _executeWithRetry(
+          () => _dbConnection!.execute(statements[i]),
+          timeout: _statementTimeout,
+        );
+        executed++;
+      } catch (e) {
+        final preview = statements[i].length > 80
+            ? '${statements[i].substring(0, 80)}...'
+            : statements[i];
+        final msg = 'Statement ${i + 1}: $e\n  -> $preview';
+        if (stopOnError) {
+          throw Exception(msg);
+        }
+        errors?.add(msg);
+      }
+    }
+    onProgress?.call(statements.length, statements.length);
+    return executed;
+  }
+
+  /// Inserts CSV rows into [tableName]. [values] entries of `null` are stored
+  /// as SQL NULL. Returns the number of inserted rows.
+  Future<int> importRows(
+    String tableName,
+    List<String> columns,
+    List<List<String?>> values, {
+    List<String>? errors,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final colSql = columns.map((c) => '`${c.replaceAll('`', '``')}`').join(', ');
+    final placeholders =
+        List.generate(columns.length, (i) => ':p$i').join(', ');
+    final query =
+        'INSERT INTO `${tableName.replaceAll('`', '``')}` ($colSql) VALUES ($placeholders)';
+
+    var inserted = 0;
+    for (var r = 0; r < values.length; r++) {
+      onProgress?.call(r, values.length);
+      final row = values[r];
+      final params = <String, dynamic>{};
+      for (var i = 0; i < columns.length; i++) {
+        params['p$i'] = i < row.length ? row[i] : null;
+      }
+      try {
+        await _executeWithRetry(() => _dbConnection!.execute(query, params));
+        inserted++;
+      } catch (e) {
+        errors?.add('Row ${r + 1}: $e');
+      }
+    }
+    onProgress?.call(values.length, values.length);
+    return inserted;
   }
 
   Future<void> truncateTable(String tableName) async {

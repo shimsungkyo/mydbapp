@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:provider/provider.dart';
 import 'providers/connection_provider.dart';
 import 'screens/connection_list_screen.dart';
+import 'services/ad_service.dart';
 import 'services/encryption_service.dart';
 
 void main() async {
@@ -16,12 +16,10 @@ void main() async {
       databaseFactory = databaseFactoryFfi;
     } catch (_) {}
   }
-  
-  if (Platform.isAndroid || Platform.isIOS) {
-    try {
-      MobileAds.instance.initialize();
-    } catch (_) {}
-  }
+
+  try {
+    await AdService.init();
+  } catch (_) {}
 
   try {
     await EncryptionService.init(); // Initialize the encryption service

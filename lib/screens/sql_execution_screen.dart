@@ -10,6 +10,7 @@ import '../services/database_service.dart';
 import '../services/database_helper.dart';
 import '../models/query_history.dart';
 import '../models/saved_query.dart';
+import '../widgets/app_bottom_bar.dart';
 import 'package:code_text_field/code_text_field.dart';
 import 'package:highlight/languages/sql.dart';
 // import 'package:highlight/highlight.dart' show highlight;
@@ -18,6 +19,8 @@ import 'sql_execution/mobile_layout.dart';
 import '../utils/logger.dart';
 
 class SqlExecutionScreen extends StatefulWidget {
+  static const String routeName = '/sql';
+
   const SqlExecutionScreen({super.key});
 
   @override
@@ -48,7 +51,7 @@ class _SqlExecutionScreenState extends State<SqlExecutionScreen> {
         tables = fetchedTables;
       });
     } catch (e) {
-      Log.error('Failed to load tables: $e');
+      print('Failed to load tables: $e');
     } finally {
       setState(() {
         isLoadingTables = false;
@@ -212,7 +215,7 @@ class _SqlExecutionScreenState extends State<SqlExecutionScreen> {
           ),
         );
       } catch (e) {
-        // Log.error('Failed to save history: $e');
+        // print('Failed to save history: $e');
       }
 
       setState(() {
@@ -346,7 +349,7 @@ class _SqlExecutionScreenState extends State<SqlExecutionScreen> {
         final path = '$directoryPath/$fileName';
 
         final file = File(path);
-        Log.info(path);
+        print(path);
         await file.writeAsString(sb.toString());
 
         if (mounted) {
@@ -355,7 +358,7 @@ class _SqlExecutionScreenState extends State<SqlExecutionScreen> {
           );
         }
       } catch (e) {
-        Log.error(e.toString());
+        print(e.toString());
         if (mounted) {
           // Check if permission error
           if (e.toString().contains('Permission denied')) {
@@ -465,6 +468,7 @@ class _SqlExecutionScreenState extends State<SqlExecutionScreen> {
           }
         },
       ),
+      bottomNavigationBar: const AppBottomBar(current: AppNavItem.sql),
     );
   }
 }

@@ -35,7 +35,7 @@ class EncryptionService {
       // For simplicity, we'll concatenate them here as base64.
       return base64.encode(_nonceBytes + secretBox.cipherText + secretBox.mac.bytes);
     } catch (e) {
-      Log.error('Encryption error: $e');
+      print('Encryption error: $e');
       return text;
     }
   }
@@ -69,10 +69,10 @@ class EncryptionService {
       );
       return utf8.decode(decryptedBytes);
     } on SecretBoxAuthenticationError {
-      Log.error('Decryption failed: Authentication tag mismatch. Data may have been tampered with or key is incorrect.');
+      print('Decryption failed: Authentication tag mismatch. Data may have been tampered with or key is incorrect.');
       return encryptedText;
     } catch (e) {
-      Log.error('Decryption error: $e');
+      print('Decryption error: $e');
       // Legacy data support: If decryption fails, it means the text was saved
       // as plain text before encryption was implemented.
       // We return it as-is so the connection still works.

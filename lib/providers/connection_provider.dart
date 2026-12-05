@@ -59,23 +59,17 @@ class ConnectionProvider extends ChangeNotifier {
       SSHConfig? sshConfig;
       if (useSsh && sshHost != null && sshUsername != null) {
           String? privateKeyContent;
-          if (sshKeyPath != null && sshKeyPath.isNotEmpty) {
-             try {
-               final file = File(sshKeyPath);
-               if (await file.exists()) {
-                 privateKeyContent = await file.readAsString();
-               } else {
-                 // Treat as content if not file? Or just ignore/fail?
-                 // For now, assume if it looks like a key (starts with ----) it is content
-                 if (sshKeyPath.trim().startsWith('-----BEGIN')) {
-                    privateKeyContent = sshKeyPath;
+          if (sshKeyPath != null && sshKeyPath.trim().isNotEmpty) {
+             final trimmedKey = sshKeyPath.trim();
+             if (trimmedKey.startsWith('-----BEGIN')) {
+               privateKeyContent = trimmedKey;
+             } else {
+               try {
+                 final file = File(trimmedKey);
+                 if (await file.exists()) {
+                   privateKeyContent = await file.readAsString();
                  }
-               }
-             } catch (e) {
-               // Ignore file error, maybe it is content
-                if (sshKeyPath.trim().startsWith('-----BEGIN')) {
-                    privateKeyContent = sshKeyPath;
-                 }
+               } catch (_) {}
              }
           }
 
@@ -83,8 +77,10 @@ class ConnectionProvider extends ChangeNotifier {
             host: sshHost,
             port: sshPort ?? 22,
             username: sshUsername,
-            password: sshPassword,
-            privateKey: privateKeyContent, 
+            password: (sshPassword != null && sshPassword.isNotEmpty)
+                ? sshPassword
+                : null,
+            privateKey: privateKeyContent,
           );
       }
       

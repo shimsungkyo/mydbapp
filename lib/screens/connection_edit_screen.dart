@@ -1,8 +1,13 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import '../models/saved_connection.dart';
 import '../providers/connection_provider.dart';
 import '../services/database_helper.dart';
+import '../utils/file_storage_helper.dart';
+import '../widgets/ad_banner_bar.dart';
 import 'dashboard_screen.dart';
 
 class ConnectionEditScreen extends StatefulWidget {
@@ -76,8 +81,166 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
     super.dispose();
   }
 
+  Future<void> _pasteSshKey() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text == null || text.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard is empty.')),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _sshKeyPathController.text = text;
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Private key pasted from clipboard.')),
+      );
+    }
+  }
+
+  Future<void> _pickSshKeyFile() async {
+    final files = await FileStorageHelper.listBackupFiles(const [
+      '.pem',
+      '.key',
+      '.ppk',
+      '.txt',
+      'id_rsa',
+      'id_ed25519',
+      'id_ecdsa',
+    ]);
+    final backupDir = await FileStorageHelper.getBackupDirectory();
+    if (!mounted) return;
+
+    final pathController = TextEditingController();
+    final selectedFile = await showDialog<File>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Attach SSH Private Key'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Folder: ${backupDir.path}',
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+              const SizedBox(height: 8),
+              if (files.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No key files (.pem, .key, id_rsa, etc.) found in Download/MyDB or Download.\nEnter full file path below:',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: files.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final f = files[i];
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.vpn_key_outlined, size: 18),
+                        title: Text(
+                          p.basename(f.path),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          p.dirname(f.path),
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                        onTap: () => Navigator.pop(ctx, f),
+                      );
+                    },
+                  ),
+                ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pathController,
+                style: const TextStyle(fontSize: 12),
+                decoration: const InputDecoration(
+                  labelText: 'Or enter key file path',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final typed = pathController.text.trim();
+              if (typed.isEmpty) return;
+              final f = File(typed);
+              if (!f.existsSync()) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('File not found: $typed')),
+                );
+                return;
+              }
+              Navigator.pop(ctx, f);
+            },
+            child: const Text('Load File'),
+          ),
+        ],
+      ),
+    );
+    pathController.dispose();
+
+    if (selectedFile == null || !mounted) return;
+
+    try {
+      final content = (await selectedFile.readAsString()).trim();
+      if (content.isEmpty) {
+        throw Exception('Selected key file is empty.');
+      }
+      setState(() {
+        _sshKeyPathController.text = content;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Loaded key from ${p.basename(selectedFile.path)}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to read key file: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _connectAndSave() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (_useSsh &&
+        _sshPasswordController.text.isEmpty &&
+        _sshKeyPathController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter an SSH Password or Private Key.'),
+        ),
+      );
+      return;
+    }
 
     setState(() {
       _isConnecting = true;
@@ -139,7 +302,10 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
         // 3. Navigate to Dashboard
         Navigator.pushReplacement(
             context, 
-            MaterialPageRoute(builder: (_) => DashboardScreen())
+            MaterialPageRoute(
+              settings: const RouteSettings(name: DashboardScreen.routeName),
+              builder: (_) => DashboardScreen(),
+            )
         );
       }
 
@@ -271,10 +437,67 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
                         const SizedBox(height: 8),
                         TextFormField(
                           controller: _sshPasswordController,
-                          decoration: const InputDecoration(labelText: 'SSH Password', border: OutlineInputBorder()),
+                          decoration: const InputDecoration(
+                            labelText: 'SSH Password (or Key Passphrase)',
+                            border: OutlineInputBorder(),
+                          ),
                           obscureText: true,
                         ),
-                        // Key path...
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'SSH Private Key (Optional)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _pickSshKeyFile,
+                              icon: const Icon(Icons.attach_file, size: 16),
+                              label: const Text(
+                                'File',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _pasteSshKey,
+                              icon: const Icon(Icons.paste, size: 16),
+                              label: const Text(
+                                'Paste',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            if (_sshKeyPathController.text.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Clear Private Key',
+                                icon: const Icon(Icons.clear, size: 16),
+                                onPressed: () {
+                                  setState(() {
+                                    _sshKeyPathController.clear();
+                                  });
+                                },
+                              ),
+                          ],
+                        ),
+                        TextFormField(
+                          controller: _sshKeyPathController,
+                          minLines: 3,
+                          maxLines: 6,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                          ),
+                          decoration: const InputDecoration(
+                            hintText:
+                                '-----BEGIN OPENSSH PRIVATE KEY-----\n... or key file path',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
                      ],
                    ),
                  ),
@@ -300,6 +523,7 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
           ),
         ),
       ),
+      bottomNavigationBar: const AdBannerBar(),
     );
   }
 }

@@ -5,11 +5,14 @@ import '../providers/connection_provider.dart';
 import '../services/connection_manager.dart';
 import '../services/database_service.dart';
 
-import 'sql_execution_screen.dart';
 import 'table_detail_screen.dart';
 import '../utils/logger.dart';
+import '../widgets/app_bottom_bar.dart';
+import '../widgets/dashboard_backup_tools.dart';
 
 class DashboardScreen extends StatefulWidget {
+  static const String routeName = '/dashboard';
+
   const DashboardScreen({super.key});
 
   @override
@@ -46,7 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       _tablesFuture = DatabaseService().getTables();
       _refreshKey++;
-      Log.info('@@@@_refreshTables()@@@@ $_refreshKey');
+      print('@@@@_refreshTables()@@@@ $_refreshKey');
     });
   }
 
@@ -86,7 +89,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _fetchCurrentDbName();
       }
     } catch (e) {
-      Log.error('Error loading databases: $e');
+      print('Error loading databases: $e');
       if (mounted) {
         setState(() {
           _isLoadingDatabases = false;
@@ -121,7 +124,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             : (_databases.isNotEmpty ? _databases.first : null);
 
         if (targetDb != null) {
-          Log.info('Auto-selecting default database in dashboard: $targetDb');
+          print('Auto-selecting default database in dashboard: $targetDb');
           await _switchDatabase(targetDb, showSnackBar: false);
           return;
         }
@@ -133,7 +136,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }
     } catch (e) {
-      Log.error('Error fetching current db: $e');
+      print('Error fetching current db: $e');
     }
   }
 
@@ -248,8 +251,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 );
               } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                return const Center(
-                  child: Text('No tables found in this database.'),
+                return Column(
+                  children: [
+                    const Expanded(
+                      child: Center(
+                        child: Text('No tables found in this database.'),
+                      ),
+                    ),
+                    DashboardBackupBar(
+                      databaseName: _currentDatabase,
+                      tableNames: const [],
+                      onCompleted: _refreshTables,
+                    ),
+                  ],
                 );
               }
 
@@ -358,34 +372,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
                   ),
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) =>
-                                        const SqlExecutionScreen(),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.terminal),
-                              label: const Text('Open SQL Console'),
-                              style: ElevatedButton.styleFrom(
-                                padding: const EdgeInsets.all(16),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                      ),
-                    ),
+                  DashboardBackupBar(
+                    databaseName: _currentDatabase,
+                    tableNames: tables
+                        .map((t) => t['name'] ?? '')
+                        .where((n) => n.isNotEmpty)
+                        .toList(),
+                    onCompleted: _refreshTables,
                   ),
                 ],
               );
@@ -413,6 +406,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
         ],
       ),
+      bottomNavigationBar: const AppBottomBar(current: AppNavItem.tables),
     );
   }
 }

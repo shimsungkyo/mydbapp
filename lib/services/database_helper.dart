@@ -86,6 +86,9 @@ class DatabaseHelper {
     if (map['ssh_password'] != null) {
       map['ssh_password'] = await EncryptionService.encrypt(map['ssh_password']);
     }
+    if (map['ssh_key_path'] != null) {
+      map['ssh_key_path'] = await EncryptionService.encrypt(map['ssh_key_path']);
+    }
     
     return await db.insert('saved_connections', map, conflictAlgorithm: ConflictAlgorithm.replace);
   }
@@ -104,6 +107,9 @@ class DatabaseHelper {
       }
       if (map['ssh_password'] != null) {
         map['ssh_password'] = await EncryptionService.decrypt(map['ssh_password']);
+      }
+      if (map['ssh_key_path'] != null) {
+        map['ssh_key_path'] = await EncryptionService.decrypt(map['ssh_key_path']);
       }
       
       results.add(SavedConnection.fromMap(map));
