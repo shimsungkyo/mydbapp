@@ -1,6 +1,20 @@
-# 농사온 (NongsaonApp)
+# MyDB
 
-Flutter 기반 웹뷰(WebView) 하이브리드 모바일 애플리케이션입니다.  
+• MyDB 첫 공식 출시
+• 모바일에서 데이터베이스(MySQL, MariaDB 등)에 안전하게 직접 연결
+• 사용자 정의 SQL 쿼리 실행 및 실시간 결과 조회
+• 테이블 목록, 스키마 구조 및 레코드 간편 탐색, Dump, Restore
+• 보안 강화: 모든 DB 접속 정보는 오직 기기 로컬에만 안전하게 암호화 보관
+• 성능 최적화 및 안정성 향상
+
+
+• Initial release of MyDB.
+• Connect directly to your databases (MySQL, MariaDB, etc.) securely from mobile.
+• Execute custom SQL queries and view real-time results.
+• Browse database tables, schemas, and records easily.
+• All connection data is stored strictly on your local device.
+• Performance improvements and bug fixes.
+
 
 ## 📱 주요 기능
 
@@ -20,7 +34,7 @@ flutter run | Select-String "simlog"
 ### 2. 안드로이드 APK 빌드
 ```
 키등록
-keytool -genkey -v -keystore "$env:USERPROFILE\upload-keystore.jks" -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass ssk1629!@# -keypass ssk1629!@# -dname "CN=NongSaOn, OU=Dev, O=NongSaOn, L=Gangneung, ST=Gangwon, C=KR"
+keytool -genkey -v -keystore "android\app\upload-keystore.jks" -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass ssk1629!@# -keypass ssk1629!@# -dname "CN=NongSaOn, OU=Dev, O=NongSaOn, L=Gangneung, ST=Gangwon, C=KR"
 
 bash
 flutter build apk --release
