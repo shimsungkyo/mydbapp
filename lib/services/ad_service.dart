@@ -351,14 +351,14 @@ class AdService {
     required bool enabled,
     required int maxCount,
   }) async {
-    if (!enabled || (!Platform.isAndroid && !Platform.isIOS)) {
+    if (!enabled || (!Platform.isAndroid && !Platform.isIOS) || maxCount <= 0) {
       return true;
     }
 
     final prefs = await SharedPreferences.getInstance();
     final currentCount = prefs.getInt(actionKey) ?? 0;
-
-    if (currentCount < maxCount) {
+    final nextCount = currentCount + 1;
+    if (nextCount < maxCount) {
       await prefs.setInt(actionKey, currentCount + 1);
       return true;
     }

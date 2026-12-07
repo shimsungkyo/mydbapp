@@ -15,13 +15,10 @@
 • All connection data is stored strictly on your local device.
 • Performance improvements and bug fixes.
 
+## 📱 버전정보
+### V1.0.8 광고정책 업그레이드
 
 ## 📱 주요 기능
-
-1. **하이브리드 웹뷰 연동**
-   - SSH 터널링 A => B 형태로 A서버 경유 문제 해결중
-
----
 
 ## 🛠 실행 및 빌드 방법
 
