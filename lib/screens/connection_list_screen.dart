@@ -90,34 +90,39 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
     if (notice.title.trim().isEmpty && notice.message.trim().isEmpty) return;
 
     AdService.markNoticeShown();
+    AdService.setDialogOpen(true);
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: !notice.isBlocking,
-      builder: (ctx) => PopScope(
-        canPop: !notice.isBlocking,
-        child: AlertDialog(
-          title: Text(
-            notice.title.trim().isNotEmpty ? notice.title : 'Notice',
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !notice.isBlocking,
+        builder: (ctx) => PopScope(
+          canPop: !notice.isBlocking,
+          child: AlertDialog(
+            title: Text(
+              notice.title.trim().isNotEmpty ? notice.title : 'Notice',
+            ),
+            content: SingleChildScrollView(
+              child: Text(notice.message),
+            ),
+            actions: [
+              if (notice.isBlocking)
+                TextButton(
+                  onPressed: () => SystemNavigator.pop(),
+                  child: const Text('Exit App'),
+                )
+              else
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
+                ),
+            ],
           ),
-          content: SingleChildScrollView(
-            child: Text(notice.message),
-          ),
-          actions: [
-            if (notice.isBlocking)
-              TextButton(
-                onPressed: () => SystemNavigator.pop(),
-                child: const Text('Exit App'),
-              )
-            else
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('OK'),
-              ),
-          ],
         ),
-      ),
-    );
+      );
+    } finally {
+      AdService.setDialogOpen(false);
+    }
   }
 
   void _refreshList() {

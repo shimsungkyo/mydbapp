@@ -15,6 +15,8 @@ class AdService {
   static const String _restoreCountPrefKey = 'ad_restore_count';
   static const String _exportCountPrefKey = 'ad_export_count';
   static const String _importCountPrefKey = 'ad_import_count';
+  static const String _resumeAdDailyDatePrefKey = 'ad_resume_daily_date';
+  static const String _resumeAdDailyCountPrefKey = 'ad_resume_daily_count';
 
   static Future<InitializationStatus>? _mobileAdsInitFuture;
   static DateTime? _cachedFirstLaunch;
@@ -55,6 +57,21 @@ class AdService {
 
   static InterstitialAd? _interstitialAd;
   static bool _interstitialLoading = false;
+  static bool _isShowingInterstitial = false;
+  static bool _isCheckingResumeAd = false;
+  static bool _isDialogOpen = false;
+
+  /// 전면 광고가 현재 표시 중인지 여부 (라이프사이클 재진입 방지용)
+  static bool get isShowingInterstitial => _isShowingInterstitial;
+
+  /// 다이얼로그가 현재 열려 있는지 여부 (중복 노출 방지용)
+  static bool get isDialogOpen => _isDialogOpen;
+  static void setDialogOpen(bool open) {
+    _isDialogOpen = open;
+  }
+
+  /// 전면 광고가 미리 로드되어 즉시 표시 가능한지 여부
+  static bool get isInterstitialAdReady => _interstitialAd != null;
 
   /// 종료 팝업 광고가 미리 로드되어 즉시 표시 가능한지 여부
   static bool get isExitAdReady => _exitAdReady && _exitAd != null;
@@ -143,7 +160,8 @@ class AdService {
           if (_policy.bannerClose) {
             preloadExitAd();
           }
-          if (_policy.fullDump ||
+          if (_policy.openAd ||
+              _policy.fullDump ||
               _policy.fullRestore ||
               _policy.fullExport ||
               _policy.fullImport) {
@@ -275,21 +293,102 @@ class AdService {
     }
 
     final showCompleter = Completer<void>();
+    _isShowingInterstitial = true;
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdDismissedFullScreenContent: (shownAd) {
         shownAd.dispose();
+        _isShowingInterstitial = false;
         if (!showCompleter.isCompleted) showCompleter.complete();
       },
       onAdFailedToShowFullScreenContent: (shownAd, error) {
         print('[AdService] Interstitial ad show failed: $error');
         shownAd.dispose();
+        _isShowingInterstitial = false;
         if (!showCompleter.isCompleted) showCompleter.complete();
       },
     );
 
-    await ad.show();
-    await showCompleter.future;
-    preloadInterstitialAd();
+    try {
+      await ad.show();
+      await showCompleter.future;
+    } finally {
+      _isShowingInterstitial = false;
+      preloadInterstitialAd();
+    }
+  }
+
+  static String _todayDateKey(DateTime localNow) {
+    final y = localNow.year.toString().padLeft(4, '0');
+    final m = localNow.month.toString().padLeft(2, '0');
+    final d = localNow.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// 백그라운드에서 포그라운드 복귀 시 전면 광고 표시 시도
+  /// - [AdPolicyModel.openAd]: 활성화 여부
+  /// - [AdPolicyModel.openAdMin]: 최소 백그라운드 체류 시간 (분 단위, 0 이하이면 최소 2초)
+  /// - [AdPolicyModel.openAdDayMax]: 일일 최대 노출 상한선 (0 이하이면 무제한)
+  static Future<void> tryShowResumeInterstitialAd({
+    Duration? backgroundDuration,
+  }) async {
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+    if (_isShowingInterstitial || _isCheckingResumeAd || _isDialogOpen) return;
+
+    _isCheckingResumeAd = true;
+    try {
+      final p = await ensurePolicyLoaded();
+      if (!p.openAd) {
+        print('[AdService] Resume ad skipped: openAd=false');
+        return;
+      }
+
+      final prefs = await SharedPreferences.getInstance();
+      final todayKey = _todayDateKey(DateTime.now());
+
+      final savedDate = prefs.getString(_resumeAdDailyDatePrefKey);
+      var todayCount = prefs.getInt(_resumeAdDailyCountPrefKey) ?? 0;
+      if (savedDate != todayKey) {
+        todayCount = 0;
+        await prefs.setString(_resumeAdDailyDatePrefKey, todayKey);
+        await prefs.setInt(_resumeAdDailyCountPrefKey, 0);
+      }
+
+      // 일일 상한선 체크 (openAdDayMax > 0 일 때)
+      if (p.openAdDayMax > 0 && todayCount >= p.openAdDayMax) {
+        print(
+          '[AdService] Resume ad skipped: daily limit reached ($todayCount / ${p.openAdDayMax})',
+        );
+        return;
+      }
+
+      // 백그라운드 체류 시간 체크 (openAdMin: 분 단위, 0 이하이면 최소 2초)
+      final requiredBg = p.openAdMin > 0
+          ? Duration(minutes: p.openAdMin)
+          : const Duration(seconds: 2);
+      if (backgroundDuration == null || backgroundDuration < requiredBg) {
+        final bgSec = backgroundDuration?.inSeconds ?? 0;
+        final reqLabel = p.openAdMin > 0 ? '${p.openAdMin}m' : '2s';
+        print(
+          '[AdService] Resume ad skipped: bgDuration (${bgSec}s / $reqLabel)',
+        );
+        return;
+      }
+
+      // 미리 로드된 광고가 없으면 다음 복귀를 위해 프리로드만 요청하고 통과
+      if (!isInterstitialAdReady) {
+        print('[AdService] Resume ad not ready, preloading for next time');
+        unawaited(preloadInterstitialAd());
+        return;
+      }
+
+      // 일일 카운트 선기록 (중복 노출 방지)
+      await prefs.setString(_resumeAdDailyDatePrefKey, todayKey);
+      await prefs.setInt(_resumeAdDailyCountPrefKey, todayCount + 1);
+
+      await showInterstitialAd();
+    } finally {
+      _isCheckingResumeAd = false;
+    }
   }
 
   /// Checks dump quota against [AdPolicyModel.fullDump] / [AdPolicyModel.fullDumpCnt].
@@ -365,26 +464,32 @@ class AdService {
 
     if (!context.mounted) return false;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$actionLabel Limit Reached'),
-        content: Text(
-          'You have exceeded the free $actionLabel limit ($maxCount).\n'
-          'Please watch a full-screen ad to continue.',
+    setDialogOpen(true);
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('$actionLabel Limit Reached'),
+          content: Text(
+            'You have exceeded the free $actionLabel limit ($maxCount).\n'
+            'Please watch a full-screen ad to continue.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Watch Ad'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Watch Ad'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      setDialogOpen(false);
+    }
 
     if (confirmed != true) return false;
 

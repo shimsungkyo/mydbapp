@@ -26,6 +26,7 @@
 ```bash
 flutter run
 flutter run | Select-String "simlog"
+flutter build appbundle --release
 ```
 
 ### 2. 안드로이드 APK 빌드

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -115,7 +117,8 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
     final backupDir = await FileStorageHelper.getBackupDirectory();
     if (!mounted) return;
 
-    final pathController = TextEditingController();
+    ({String name, String content})? pickedResult;
+
     final selectedFile = await showDialog<File>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -135,7 +138,7 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text(
-                    'No key files (.pem, .key, id_rsa, etc.) found in Download/MyDB or Download.\nEnter full file path below:',
+                    'No key files (.pem, .key, id_rsa, etc.) found in Download/MyDB or Download.\nUse "Browse / Attach File" below:',
                     style: TextStyle(fontSize: 12),
                   ),
                 )
@@ -165,13 +168,35 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
                   ),
                 ),
               const SizedBox(height: 8),
-              TextField(
-                controller: pathController,
-                style: const TextStyle(fontSize: 12),
-                decoration: const InputDecoration(
-                  labelText: 'Or enter key file path',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final picked = await FilePicker.pickFile(
+                        type: FileType.any,
+                      );
+                      if (picked == null) return;
+                      final content = utf8
+                          .decode(await picked.readAsBytes())
+                          .trim();
+                      if (content.isEmpty) {
+                        throw Exception('Selected key file is empty.');
+                      }
+                      pickedResult = (name: picked.name, content: content);
+                      if (ctx.mounted) {
+                        Navigator.pop(ctx);
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Failed to read key file: $e')),
+                        );
+                      }
+                    }
+                  },
+                  icon: const Icon(Icons.attach_file, size: 18),
+                  label: const Text('Browse / Attach File'),
                 ),
               ),
             ],
@@ -182,27 +207,23 @@ class _ConnectionEditScreenState extends State<ConnectionEditScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
-            onPressed: () {
-              final typed = pathController.text.trim();
-              if (typed.isEmpty) return;
-              final f = File(typed);
-              if (!f.existsSync()) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('File not found: $typed')),
-                );
-                return;
-              }
-              Navigator.pop(ctx, f);
-            },
-            child: const Text('Load File'),
-          ),
         ],
       ),
     );
-    pathController.dispose();
 
-    if (selectedFile == null || !mounted) return;
+    if (!mounted) return;
+
+    if (pickedResult != null) {
+      setState(() {
+        _sshKeyPathController.text = pickedResult!.content;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Loaded key from ${pickedResult!.name}')),
+      );
+      return;
+    }
+
+    if (selectedFile == null) return;
 
     try {
       final content = (await selectedFile.readAsString()).trim();

@@ -13,6 +13,9 @@ class AdPolicyModel {
   final bool fullImport;    // true면 전면광고 있음
   final int  fullImportCnt; // import 이상시 전면광고 나옴
   final bool bannerClose;      // true 종료 광고
+  final bool openAd;           // true면 포그라운드 복귀 전면광고 있음
+  final int  openAdMin;        // 백그라운드 최소 체류 시간(분, 0 이하이면 2초)
+  final int  openAdDayMax;     // 일일 최대 노출 상한 (0이면 무제한)
   final NoticeModel notice;   // 공지사항
 
   AdPolicyModel({
@@ -30,6 +33,9 @@ class AdPolicyModel {
     required this.fullImport,
     required this.fullImportCnt,
     required this.bannerClose,
+    required this.openAd,
+    required this.openAdMin,
+    required this.openAdDayMax,
     required this.notice,
   });
 
@@ -49,6 +55,9 @@ class AdPolicyModel {
       fullImport: true,
       fullImportCnt: 0,
       bannerClose: true,
+      openAd: false,
+      openAdMin: 0,
+      openAdDayMax: 0,
       notice: NoticeModel.empty(),
     );
   }
@@ -70,6 +79,9 @@ class AdPolicyModel {
       fullImport: json['full_import'] is bool ? json['full_import'] as bool : defaults.fullImport,
       fullImportCnt: (json['full_import_cnt'] as num?)?.toInt() ?? defaults.fullImportCnt,
       bannerClose: json['banner_close'] is bool ? json['banner_close'] as bool :  defaults.bannerClose,
+      openAd: json['open_ad'] is bool ? json['open_ad'] as bool : defaults.openAd,
+      openAdMin: (json['open_ad_min'] as num?)?.toInt() ?? defaults.openAdMin,
+      openAdDayMax: (json['open_ad_day_max'] as num?)?.toInt() ?? defaults.openAdDayMax,
       notice: json['notice'] is Map<String, dynamic>
           ? NoticeModel.fromJson(json['notice'] as Map<String, dynamic>)
           : NoticeModel.empty(),
@@ -92,6 +104,9 @@ class AdPolicyModel {
       'full_import': fullImport,
       'full_import_cnt': fullImportCnt,
       'banner_close': bannerClose,
+      'open_ad': openAd,
+      'open_ad_min': openAdMin,
+      'open_ad_day_max': openAdDayMax,
       'notice': notice.toJson(),
     };
   }
