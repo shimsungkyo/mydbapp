@@ -137,12 +137,12 @@ class AppBottomBar extends StatelessWidget {
               NavigationDestination(
                 icon: Icon(Icons.storage_outlined, size: 20),
                 selectedIcon: Icon(Icons.storage, size: 20),
-                label: 'ConnectionList',
+                label: 'Connection',
               ),
               NavigationDestination(
                 icon: Icon(Icons.table_chart_outlined, size: 20),
                 selectedIcon: Icon(Icons.table_chart, size: 20),
-                label: 'TableList',
+                label: 'Table',
               ),
               NavigationDestination(
                 icon: Icon(Icons.terminal_outlined, size: 20),

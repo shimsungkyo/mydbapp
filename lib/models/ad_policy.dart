@@ -12,6 +12,8 @@ class AdPolicyModel {
   final int  fullExportCnt;    // export 횟수 이상시 전면광고 나옴
   final bool fullImport;    // true면 전면광고 있음
   final int  fullImportCnt; // import 이상시 전면광고 나옴
+  final bool fullConn;      // true면 접속목록 추가시 전면광고 있음
+  final int  fullConnCnt;   // 접속목록 가능 갯수 (이상 추가시 전면광고)
   final bool bannerClose;      // true 종료 광고
   final bool openAd;           // true면 포그라운드 복귀 전면광고 있음
   final int  openAdMin;        // 백그라운드 최소 체류 시간(분, 0 이하이면 2초)
@@ -32,6 +34,8 @@ class AdPolicyModel {
     required this.fullExportCnt,
     required this.fullImport,
     required this.fullImportCnt,
+    required this.fullConn,
+    required this.fullConnCnt,
     required this.bannerClose,
     required this.openAd,
     required this.openAdMin,
@@ -54,6 +58,8 @@ class AdPolicyModel {
       fullExportCnt: 0,
       fullImport: true,
       fullImportCnt: 0,
+      fullConn: true,
+      fullConnCnt: 3,
       bannerClose: true,
       openAd: false,
       openAdMin: 0,
@@ -78,6 +84,8 @@ class AdPolicyModel {
       fullExportCnt: (json['full_export_cnt'] as num?)?.toInt() ?? defaults.fullExportCnt,
       fullImport: json['full_import'] is bool ? json['full_import'] as bool : defaults.fullImport,
       fullImportCnt: (json['full_import_cnt'] as num?)?.toInt() ?? defaults.fullImportCnt,
+      fullConn: json['full_conn'] is bool ? json['full_conn'] as bool : defaults.fullConn,
+      fullConnCnt: (json['full_conn_cnt'] as num?)?.toInt() ?? defaults.fullConnCnt,
       bannerClose: json['banner_close'] is bool ? json['banner_close'] as bool :  defaults.bannerClose,
       openAd: json['open_ad'] is bool ? json['open_ad'] as bool : defaults.openAd,
       openAdMin: (json['open_ad_min'] as num?)?.toInt() ?? defaults.openAdMin,
@@ -103,6 +111,8 @@ class AdPolicyModel {
       'full_export_cnt': fullExportCnt,
       'full_import': fullImport,
       'full_import_cnt': fullImportCnt,
+      'full_conn': fullConn,
+      'full_conn_cnt': fullConnCnt,
       'banner_close': bannerClose,
       'open_ad': openAd,
       'open_ad_min': openAdMin,

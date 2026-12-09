@@ -290,6 +290,11 @@ class _ConnectionListScreenState extends State<ConnectionListScreen> {
                             ),
                           ),
                           onTap: () async {
+                            final allowed = await AdService.handleConnAdGate(
+                              context,
+                              connections.length,
+                            );
+                            if (!allowed || !context.mounted) return;
                             await Navigator.push(
                               context,
                               MaterialPageRoute(

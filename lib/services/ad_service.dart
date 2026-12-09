@@ -443,6 +443,29 @@ class AdService {
     );
   }
 
+  /// Checks saved connection count against [AdPolicyModel.fullConn] / [AdPolicyModel.fullConnCnt].
+  /// Returns `true` if adding a new connection may proceed, `false` if user cancelled.
+  static Future<bool> handleConnAdGate(
+    BuildContext context,
+    int currentConnCount,
+  ) async {
+    final p = await ensurePolicyLoaded();
+    if (!p.fullConn || (!Platform.isAndroid && !Platform.isIOS) || p.fullConnCnt <= 0) {
+      return true;
+    }
+    if (currentConnCount < p.fullConnCnt) {
+      return true;
+    }
+    if (!context.mounted) return false;
+    return _confirmAndShowInterstitialAd(
+      context,
+      title: 'Connection Limit Reached',
+      message:
+          'You have reached the free connection limit (${p.fullConnCnt}).\n'
+          'Please watch a full-screen ad to add a new connection.',
+    );
+  }
+
   static Future<bool> _handleActionAdGate(
     BuildContext context, {
     required String actionKey,
@@ -464,17 +487,33 @@ class AdService {
 
     if (!context.mounted) return false;
 
+    final watched = await _confirmAndShowInterstitialAd(
+      context,
+      title: '$actionLabel Limit Reached',
+      message:
+          'You have exceeded the free $actionLabel limit ($maxCount).\n'
+          'Please watch a full-screen ad to continue.',
+    );
+    if (!watched) return false;
+
+    // Reset count after ad popup
+    await prefs.setInt(actionKey, 0);
+    return true;
+  }
+
+  static Future<bool> _confirmAndShowInterstitialAd(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) async {
     setDialogOpen(true);
     bool? confirmed;
     try {
       confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('$actionLabel Limit Reached'),
-          content: Text(
-            'You have exceeded the free $actionLabel limit ($maxCount).\n'
-            'Please watch a full-screen ad to continue.',
-          ),
+          title: Text(title),
+          content: Text(message),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
@@ -511,9 +550,6 @@ class AdService {
         Navigator.of(context, rootNavigator: true).pop();
       }
     }
-
-    // Reset count after ad popup
-    await prefs.setInt(actionKey, 0);
     return true;
   }
 }

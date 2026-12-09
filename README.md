@@ -32,7 +32,7 @@ flutter build appbundle --release
 ### 2. 안드로이드 APK 빌드
 ```
 키등록
-keytool -genkey -v -keystore "android\app\upload-keystore.jks" -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass ssk1629!@# -keypass ssk1629!@# -dname "CN=NongSaOn, OU=Dev, O=NongSaOn, L=Gangneung, ST=Gangwon, C=KR"
+keytool -genkey -v -keystore "android\app\upload-keystore.jks" -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload -storepass [password] -keypass [password] -dname "CN=NongSaOn, OU=Dev, O=NongSaOn, L=Gangneung, ST=Gangwon, C=KR"
 
 bash
 flutter build apk --release
